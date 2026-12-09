@@ -1432,7 +1432,7 @@ class Device:
         attr_vals.append(AttrVal('REGMODE', 'LATCH' if int(bel.cell.attrs.get('LATCH', '0')) else 'FF'))
         if (bel.x, bel.y, bel.idx_int) in self.pnr.ff_sel_dffs():
             # D from SELn, not the LUT (Netlist.ff_sel_dffs)
-            attr_vals.append(AttrVal(f'REG{bel.idx_int % 2}_SD', os.environ.get('APYCULA_FF_SD', 'SIG')))
+            attr_vals.append(AttrVal(f'REG{bel.idx_int % 2}_SD', '0'))
         self.used_slices.add_slice_attrs(bel.x, bel.y, bel.idx_int // 2, bel.idx_int % 2 == 0, bel.idx_int % 2 == 1, attr_vals)
         return []
 
