@@ -4,6 +4,7 @@ import importlib.resources
 import itertools
 import json
 import math
+import os
 import re
 import sys
 
@@ -394,6 +395,25 @@ class Netlist:
         """ Get cell desc by name """
         return self.fill_cell_desc(name, self.get_raw_cell_data(name))
 
+    def ff_sel_dffs(self) -> set[tuple[int, int, int]]:
+        """ (x, y, n) of every DFFn whose D nextpnr routed in through SELn
+        rather than from its LUT's F (nextpnr's --vopt ff_sel). With the
+        slice's REGn_SD set the flip-flop takes D from SELn (Gowin's UG288:
+        "the register can be used alone when LUTs are in use"). """
+        if not hasattr(self, '_ff_sel_dffs'):
+            found = set()
+            for net in self.in_file['modules'][self.top_module_name]['netnames'].values():
+                for pip in net['attributes']['ROUTING'].split(';')[1::3]:
+                    res = PipDesc.pipre.fullmatch(pip)
+                    if res:
+                        col, row, dest, src = res.groups()
+                        if dest.startswith('XD') and src.startswith('SEL'):
+                            if dest[2:] != src[3:]:
+                                raise Exception(f"{pip}: a flip-flop takes only its own SEL wire")
+                            found.add((int(col), int(row), int(dest[2:])))
+            self._ff_sel_dffs = found
+        return self._ff_sel_dffs
+
     def get_pips(self) -> Iterator[PipDesc]:
         """ Pip generator """
         for net in self.in_file['modules'][self.top_module_name]['netnames'].values():
@@ -405,6 +425,10 @@ class Netlist:
                     col, row, dest, src = res.groups()
                     # nextpnr creates the passtrough LUTs by itself, so skip such pips
                     if dest.startswith('XD') and src.startswith('F'):
+                        continue
+                    # a flip-flop's D from its SEL wire is a slice setting
+                    # (REGn_SD, Netlist.ff_sel_dffs), not a routing fuse
+                    if dest.startswith('XD') and src.startswith('SEL'):
                         continue
                     if "DUMMY" in pip:
                         continue
@@ -1406,6 +1430,9 @@ class Device:
     #==============================
     def get_common_ff_fuses(self, bel: BelDesc, attr_vals: list[AttrVal]) -> list[CellFuseBits]:
         attr_vals.append(AttrVal('REGMODE', 'LATCH' if int(bel.cell.attrs.get('LATCH', '0')) else 'FF'))
+        if (bel.x, bel.y, bel.idx_int) in self.pnr.ff_sel_dffs():
+            # D from SELn, not the LUT (Netlist.ff_sel_dffs)
+            attr_vals.append(AttrVal(f'REG{bel.idx_int % 2}_SD', os.environ.get('APYCULA_FF_SD', 'SIG')))
         self.used_slices.add_slice_attrs(bel.x, bel.y, bel.idx_int // 2, bel.idx_int % 2 == 0, bel.idx_int % 2 == 1, attr_vals)
         return []
 
